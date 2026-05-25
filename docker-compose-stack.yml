@@ -1,32 +1,51 @@
 services:
   redis:
-    image: ${IMAGE_NAME:-redis/redis-stack:latest}
+    # In swarm we use the custom image built by build-image.sh (it bakes in
+    # entrypoint.sh and redis-stack.conf).
+    image: ${IMAGE_NAME:-custom_redis_stack}:${REDIS_VERSION:-latest}
+    command: "sh /entrypoint.sh"
     volumes:
       - redis-data:/data
     ports:
-      - "${REDIS_EXTERNAL_PORT:-6379}:6379"
-    command: "sh /entrypoint.sh"
+      # NOTE: in swarm the port is published via the routing mesh (all IPs).
+      # For local-only access use 'mode: host'; for internal service-to-service
+      # use, do NOT publish a port and connect over the 'redis-net' overlay.
+      - target: 6379
+        published: ${REDIS_EXTERNAL_PORT:-6379}
+        protocol: tcp
+        mode: host
+    networks:
+      - redis-net
     environment:
-      - IMAGE_NAME=${IMAGE_NAME}
-      - CONTAINER_NAME=${CONTAINER_NAME}
-      - REDIS_PASSWORD=${REDIS_PASSWORD}
-      - REDIS_EXTERNAL_PORT=${REDIS_EXTERNAL_PORT}
-      - REDIS_REPLICAS=${REDIS_REPLICAS}
       - REDIS_VERSION=${REDIS_VERSION}
+      - REDIS_PASSWORD=${REDIS_PASSWORD}
+      - PROTECTED_MODE=${PROTECTED_MODE:-yes}
+      - MAXMEMORY=${MAXMEMORY:-1gb}
+      - MAXMEMORY_POLICY=${MAXMEMORY_POLICY:-allkeys-lru}
+      - APPENDONLY=${APPENDONLY:-yes}
+      - APPENDFSYNC=${APPENDFSYNC:-everysec}
+      - MODULE_SEARCH=${MODULE_SEARCH:-yes}
+      - MODULE_JSON=${MODULE_JSON:-yes}
+      - MODULE_TIMESERIES=${MODULE_TIMESERIES:-yes}
+      - MODULE_BLOOM=${MODULE_BLOOM:-yes}
+      - MODULE_GEARS=${MODULE_GEARS:-no}
+      - REDISINSIGHT_ENABLED=${REDISINSIGHT_ENABLED:-no}
     deploy:
       mode: replicated
       replicas: ${REDIS_REPLICAS:-1}
       restart_policy:
         condition: on-failure
         delay: 5s
-        max_attempts: 3
         window: 120s
     healthcheck:
-      test: "redis-cli --no-auth-warning -a ${REDIS_PASSWORD} ping | grep PONG"
+      test: 'redis-cli --no-auth-warning $${REDIS_PASSWORD:+-a "$$REDIS_PASSWORD"} ping | grep -q PONG'
       interval: 30s
       timeout: 20s
       retries: 3
 
+networks:
+  redis-net:
+    driver: overlay
 
 volumes:
   redis-data:
