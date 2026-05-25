@@ -1,6 +1,6 @@
 services:
   redis:
-    image: redis/redis-stack:${REDIS_VERSION:-latest}
+    image: ${REDIS_IMAGE:-redis/redis-stack-server}:${REDIS_VERSION:-latest}
     container_name: ${CONTAINER_NAME:-redis_stack}
     env_file:
       - ./.env
@@ -9,11 +9,26 @@ services:
       - './redis-stack.conf:/redis-stack.conf'
       - './entrypoint.sh:/entrypoint.sh'
     ports:
-      - "${REDIS_EXTERNAL_PORT:-6379}:6379"
+      # Publish only on BIND_HOST (127.0.0.1 by default = loopback only).
+      - "${BIND_HOST:-127.0.0.1}:${REDIS_EXTERNAL_PORT:-6379}:6379"
+      # RedisInsight: uncomment only if REDIS_IMAGE=redis/redis-stack and
+      # REDISINSIGHT_ENABLED=yes.
+      # - "${BIND_HOST:-127.0.0.1}:${REDISINSIGHT_EXTERNAL_PORT:-8001}:8001"
+    networks:
+      - redis-net
     command: "sh /entrypoint.sh"
     restart: always
     healthcheck:
-      test: "redis-cli --no-auth-warning -a ${REDIS_PASSWORD} ping | grep PONG"
+      # The password is evaluated inside the container at runtime ($$ → $), so
+      # it is not exposed in `docker inspect`. If there is no password, -a is omitted.
+      test: 'redis-cli --no-auth-warning $${REDIS_PASSWORD:+-a "$$REDIS_PASSWORD"} ping | grep -q PONG'
       interval: 30s
       timeout: 20s
       retries: 3
+
+networks:
+  # Internal network so other containers can connect by the 'redis' hostname
+  # without publishing the port to the host. Attach them with:
+  #   networks: [redis-net]  (declare the network as external if it lives in another compose)
+  redis-net:
+    driver: bridge
